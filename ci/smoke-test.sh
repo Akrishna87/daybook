@@ -66,7 +66,48 @@ wait_for() { # wait_for <dump name> <grep -E pattern> <seconds> <what>
 hide_keyboard() { if adb shell dumpsys input_method | grep -q "mInputShown=true"; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi; }
 
 adb wait-for-device
+close_panel() { hide_keyboard; adb shell input keyevent KEYCODE_BACK; sleep 1; }
+echo "--- TEMPORARY: update over build 15"
+curl -sSfL -o old15.apk https://github.com/Akrishna87/Akrishna87/releases/download/daybook-latest/Daybook.apk
+adb install old15.apk
+adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
+adb shell dumpsys package "$PKG" | grep versionCode
+adb shell am start -W -n "$PKG/.MainActivity"
+wait_for up-today 'text="All clear"' 30 "build 15 didn't open"
+tap up-today "Add task"
+wait_for up-quick 'content-desc="Task name"' 10 "Quick Add didn't open"
+sleep 1
+adb shell input text "Bins%severy%sweek"
+adb shell input keyevent KEYCODE_ENTER
+sleep 1
+adb shell input text "Keep%sme%stoday"
+adb shell input keyevent KEYCODE_ENTER
+sleep 1
+close_panel
+wait_for up-tasks 'text="Bins"' 10 "no Bins"
+tap up-tasks "Complete Bins"
+sleep 3
 adb install -r "$APK"
+adb shell dumpsys package "$PKG" | grep versionCode
+adb shell am start -W -n "$PKG/.MainActivity"
+wait_for up-after 'text="Keep me"' 30 "the task from build 15 is gone"
+shot up-after
+tap up-after "Browse" last
+wait_for up-browse 'text="Completed"' 10 "no Browse"
+tap up-browse "Completed"
+wait_for up-completed 'text="Bins"' 10 "the completed repeat from build 15 is gone"
+grep -q 'text="Week 1"' "$OUT/up-completed.xml" || fail "the week label from build 15 is gone"
+shot up-completed
+tap up-completed "Mark Bins as not done"
+sleep 1
+adb shell input keyevent KEYCODE_BACK
+sleep 1
+dump up-b2
+tap up-b2 "Today" last
+wait_for up-reopened 'text="Bins"' 10 "unticking the completed repeat didn't reopen it"
+[ "$(grep -o 'text="Bins"' "$OUT/up-reopened.xml" | wc -l)" = 1 ] || fail "two copies of Bins"
+echo "PASS: updates over build 15 and keeps its tasks"
+adb shell pm clear "$PKG"
 adb shell settings put global hide_error_dialogs 1 || true
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
 adb shell pm grant "$PKG" android.permission.RECORD_AUDIO || true
