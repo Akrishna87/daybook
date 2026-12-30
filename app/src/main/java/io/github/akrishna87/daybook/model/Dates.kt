@@ -28,9 +28,6 @@ object Dates {
         return (cells + List((7 - cells.size % 7) % 7) { null }).chunked(7)
     }
 
-    fun weekdayLetters(weekStart: DayOfWeek, locale: Locale = Locale.getDefault()): List<String> =
-        (0 until 7).map { weekStart.plus(it.toLong()).getDisplayName(TextStyle.NARROW, locale) }
-
     fun timeFormatter(is24Hour: Boolean, locale: Locale = Locale.getDefault()): DateTimeFormatter =
         DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h:mm a", locale)
 
@@ -86,24 +83,44 @@ object Dates {
         return due == today && time.isBefore(now.toLocalTime())
     }
 
-    /** The next date a repeating task is due after it's completed: at least one step on, and not before today. */
-    fun nextDue(due: LocalDate, repeat: Repeat, today: LocalDate): LocalDate {
-        if (repeat == Repeat.NONE) return due
-        var next = step(due, repeat)
-        while (next.isBefore(today)) next = step(next, repeat)
-        return next
-    }
-
     /**
-     * The next date a repeating task comes round after it's completed, or null when that would be
-     * after its end date (so the series is finished).
+     * The next date a repeating task comes round after it's completed: later than its current date and
+     * not before today, or null when that would be after its end date (so the series is finished).
+     * Counted from the run's start, so putting one occurrence off doesn't change the rhythm, and a
+     * monthly task on the 31st goes back to the 31st after a shorter month.
      */
     fun nextOccurrence(task: Task, today: LocalDate): LocalDate? {
         val due = task.due ?: return null
         if (task.repeat == Repeat.NONE) return null
-        val next = nextDue(due, task.repeat, today)
+        val next = Agenda.firstOnOrAfter(runStart(task, due), task.repeat, maxOf(due.plusDays(1), today))
         val end = task.repeatEnd
         return if (end != null && next.isAfter(end)) null else next
+    }
+
+    /** Where a repeating task's dates are counted from: its start date, or [due] if it has none. */
+    fun runStart(task: Task, due: LocalDate): LocalDate = task.repeatStart?.takeIf { !it.isAfter(due) } ?: due
+
+    /**
+     * A task given a new date by hand. A repeating one carries on from there ("every Monday" moved to a
+     * Wednesday becomes every Wednesday) and keeps its place in the run, so its start and end move too.
+     */
+    fun moveSeries(task: Task, newDue: LocalDate): Task {
+        val old = task.due
+        val start = task.repeatStart
+        if (task.repeat == Repeat.NONE || old == null || start == null) return task.copy(due = newDue)
+        // Every day (or weekday) has no particular day to move: only a date before the start moves the start.
+        if (task.repeat == Repeat.DAILY || task.repeat == Repeat.WEEKDAYS) return task.copy(due = newDue, repeatStart = minOf(start, newDue))
+        val newStart = if (task.repeat == Repeat.WEEKLY) {
+            newDue.minusWeeks(maxOf(0, ChronoUnit.WEEKS.between(start, old)))
+        } else {
+            // The same number of months or years back, on the new date's day (further back if that month is too short).
+            val step = if (task.repeat == Repeat.MONTHLY) 1L else 12L
+            val apart = if (task.repeat == Repeat.MONTHLY) ChronoUnit.MONTHS.between(YearMonth.from(start), YearMonth.from(old)) else (old.year - start.year) * 12L
+            var month = YearMonth.from(newDue).minusMonths(maxOf(0, apart))
+            while (month.lengthOfMonth() < newDue.dayOfMonth) month = month.minusMonths(step)
+            month.atDay(newDue.dayOfMonth)
+        }
+        return task.copy(due = newDue, repeatStart = newStart, repeatEnd = task.repeatEnd?.plusDays(ChronoUnit.DAYS.between(old, newDue)))
     }
 
     /** Which week of a run [day] falls in, counting the week that starts on [start] as week 1. Null before the start. */
@@ -120,6 +137,7 @@ object Dates {
      * due date. Completed copies of an occurrence keep the week they were done in.
      */
     fun weekLabel(task: Task): String? {
+        if (task.occurrenceLabel.isNotEmpty()) return task.occurrenceLabel
         if (task.repeat == Repeat.NONE && task.seriesId == null) return null
         val start = task.repeatStart ?: return null
         val day = task.due ?: return null
@@ -157,8 +175,8 @@ object Dates {
         return "Week $n · $name$range"
     }
 
-    /** One repeat on from [day]. */
-    fun step(day: LocalDate, repeat: Repeat): LocalDate = when (repeat) {
+    /** One repeat on from [day], in a run that started on [start]. */
+    fun step(day: LocalDate, repeat: Repeat, start: LocalDate): LocalDate = when (repeat) {
         Repeat.NONE -> day
         Repeat.DAILY -> day.plusDays(1)
         Repeat.WEEKDAYS -> {
@@ -167,9 +185,13 @@ object Dates {
             d
         }
         Repeat.WEEKLY -> day.plusWeeks(1)
-        Repeat.MONTHLY -> day.plusMonths(1)
-        Repeat.YEARLY -> day.plusYears(1)
+        Repeat.MONTHLY -> backToStartDay(day, day.plusMonths(1), start)
+        Repeat.YEARLY -> backToStartDay(day, day.plusYears(1), start)
     }
+
+    /** [next], moved back to the start's day of the month if [day] was only earlier because its month was short. */
+    private fun backToStartDay(day: LocalDate, next: LocalDate, start: LocalDate): LocalDate =
+        if (day.dayOfMonth == day.lengthOfMonth() && start.dayOfMonth > day.dayOfMonth) next.withDayOfMonth(minOf(start.dayOfMonth, next.lengthOfMonth())) else next
 
     /** Todoist order: by date (undated last), timed tasks first within a day, then priority, then the order they were added. */
     val taskOrder: Comparator<Task> = compareBy<Task>(

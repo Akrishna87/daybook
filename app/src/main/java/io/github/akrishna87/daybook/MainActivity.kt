@@ -19,7 +19,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Store.init(this)
-        handle(intent)
+        // Not again when Android rebuilds the activity: that would reopen Quick Add or the task.
+        if (savedInstanceState == null) handle(intent)
         setContent { DaybookApp() }
     }
 

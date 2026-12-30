@@ -407,7 +407,7 @@ private fun AgendaHeader(day: LocalDate, today: LocalDate, entries: List<Entry>,
 
 /** One task in a day's list: a normal task row, or a later occurrence of a repeating task. */
 @Composable
-private fun AgendaRow(e: Entry, data: Data, today: LocalDate, modifier: Modifier = Modifier) {
+fun AgendaRow(e: Entry, data: Data, today: LocalDate, modifier: Modifier = Modifier) {
     val nav = LocalNav.current
     val t = e.task
     when {

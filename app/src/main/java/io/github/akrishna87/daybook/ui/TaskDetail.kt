@@ -145,7 +145,7 @@ fun TaskDetailPage(id: String, data: Data) {
                             text = { Text("Duplicate") },
                             onClick = {
                                 moreMenu = false
-                                Store.saveTask(task.copy(id = io.github.akrishna87.daybook.model.newId(), done = false, doneAt = 0L, createdAt = System.currentTimeMillis()))
+                                Store.saveTask(task.copy(id = io.github.akrishna87.daybook.model.newId(), done = false, doneAt = 0L, seriesId = null, occurrenceLabel = "", createdAt = System.currentTimeMillis()))
                                 actions.message("Task duplicated")
                             },
                         )
@@ -193,12 +193,8 @@ fun TaskDetailPage(id: String, data: Data) {
             ) {
                 DueMenu(dueMenu, { dueMenu = false }, clock.today, Dates.weekStart(data.settings), onPick = { d ->
                     update {
-                        when {
-                            d == null -> it.copy(due = null, time = null, repeat = Repeat.NONE, repeatStart = null, repeatEnd = null)
-                            // Moving a repeating task before its start moves the start with it.
-                            it.repeatStart != null && d.isBefore(it.repeatStart) -> it.copy(due = d, repeatStart = d)
-                            else -> it.copy(due = d)
-                        }
+                        if (d == null) it.copy(due = null, time = null, repeat = Repeat.NONE, repeatStart = null, repeatEnd = null)
+                        else Dates.moveSeries(it, d)
                     }
                 }, onPickDate = { pickingDate = true })
             }
@@ -218,8 +214,13 @@ fun TaskDetailPage(id: String, data: Data) {
                 ) {
                     RepeatMenu(repeatMenu, task.repeat, { repeatMenu = false }) { r ->
                         update {
-                            if (r == Repeat.NONE) it.copy(repeat = r, repeatStart = null, repeatEnd = null)
-                            else it.copy(repeat = r, repeatStart = it.repeatStart ?: it.due)
+                            when (r) {
+                                it.repeat -> it
+                                Repeat.NONE -> it.copy(repeat = r, repeatStart = null, repeatEnd = null)
+                                Repeat.DAILY, Repeat.WEEKDAYS -> it.copy(repeat = r, repeatStart = it.repeatStart ?: it.due)
+                                // The new rhythm is counted from the task's own date, not the day the old one started on.
+                                else -> it.copy(repeat = r, repeatStart = it.due)
+                            }
                         }
                     }
                 }
@@ -309,10 +310,7 @@ fun TaskDetailPage(id: String, data: Data) {
     }
 
     if (pickingDate) {
-        DatePickDialog(task.due, onPick = { d ->
-            // Moving a repeating task before its start moves the start with it.
-            update { if (it.repeatStart != null && d.isBefore(it.repeatStart)) it.copy(due = d, repeatStart = d) else it.copy(due = d) }
-        }, onDismiss = { pickingDate = false })
+        DatePickDialog(task.due, onPick = { d -> update { Dates.moveSeries(it, d) } }, onDismiss = { pickingDate = false })
     }
     if (pickingTime) {
         TimePickDialog(task.time ?: defaultTime(task.due, clock.now), clock.is24Hour, onPick = { t -> update { it.copy(time = t) } }, onDismiss = { pickingTime = false })

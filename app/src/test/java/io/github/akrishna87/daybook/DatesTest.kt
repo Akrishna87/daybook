@@ -52,14 +52,15 @@ class DatesTest {
 
     @Test
     fun repeatingTasksMoveOn() {
-        assertEquals(today.plusDays(1), Dates.nextDue(today, Repeat.DAILY, today))
+        fun next(due: LocalDate, repeat: Repeat, today: LocalDate) = Dates.nextOccurrence(Task(title = "x", due = due, repeat = repeat), today)
+        assertEquals(today.plusDays(1), next(today, Repeat.DAILY, today))
         // An overdue daily task comes back today, not in the past.
-        assertEquals(today, Dates.nextDue(today.minusDays(3), Repeat.DAILY, today))
+        assertEquals(today, next(today.minusDays(3), Repeat.DAILY, today))
         // Friday's weekday task skips the weekend.
-        assertEquals(LocalDate.of(2026, 10, 5), Dates.nextDue(LocalDate.of(2026, 10, 2), Repeat.WEEKDAYS, LocalDate.of(2026, 10, 2)))
-        assertEquals(today.plusWeeks(1), Dates.nextDue(today, Repeat.WEEKLY, today))
-        assertEquals(LocalDate.of(2026, 2, 28), Dates.nextDue(LocalDate.of(2026, 1, 31), Repeat.MONTHLY, LocalDate.of(2026, 1, 31)))
-        assertEquals(LocalDate.of(2027, 10, 3), Dates.nextDue(today, Repeat.YEARLY, today))
+        assertEquals(LocalDate.of(2026, 10, 5), next(LocalDate.of(2026, 10, 2), Repeat.WEEKDAYS, LocalDate.of(2026, 10, 2)))
+        assertEquals(today.plusWeeks(1), next(today, Repeat.WEEKLY, today))
+        assertEquals(LocalDate.of(2026, 2, 28), next(LocalDate.of(2026, 1, 31), Repeat.MONTHLY, LocalDate.of(2026, 1, 31)))
+        assertEquals(LocalDate.of(2027, 10, 3), next(today, Repeat.YEARLY, today))
     }
 
     @Test

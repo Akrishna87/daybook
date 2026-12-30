@@ -368,7 +368,7 @@ fun SettingsPage(data: Data) {
             item {
                 ListRow(
                     "Export backup",
-                    detail = "Save every task and note to a file",
+                    detail = "Save tasks and notes to a file, without voice recordings",
                     onClick = { exporter.launch("daybook-backup-${LocalDate.now()}.json") },
                 )
             }

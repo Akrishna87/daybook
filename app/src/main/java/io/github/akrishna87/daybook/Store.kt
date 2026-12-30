@@ -1,6 +1,7 @@
 package io.github.akrishna87.daybook
 
 import android.content.Context
+import androidx.core.app.NotificationManagerCompat
 import io.github.akrishna87.daybook.model.DEFAULT_NOTEBOOK_ID
 import io.github.akrishna87.daybook.model.Data
 import io.github.akrishna87.daybook.model.Dates
@@ -19,6 +20,7 @@ import org.json.JSONObject
 import java.io.File
 import java.time.LocalDate
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Daybook's tasks, projects, notes, notebooks and settings, kept in memory and saved to one JSON
@@ -40,11 +42,11 @@ object Store {
         val f = File(app.filesDir, "daybook.json")
         file = f
         val loaded = runCatching { if (f.exists()) Data.fromJson(JSONObject(f.readText())) else null }.getOrNull()
+        // A file that can't be read is kept to one side, not overwritten by the first-run notes.
+        if (loaded == null && f.exists()) f.renameTo(File(f.parentFile, "daybook-unreadable-${System.currentTimeMillis()}.json"))
         state.value = loaded ?: Data.firstRun()
-        if (loaded == null || !f.readTextOrEmpty().contains("\"version\":2")) write(state.value)
+        if (loaded == null) write(state.value)
     }
-
-    private fun File.readTextOrEmpty() = runCatching { readText() }.getOrDefault("")
 
     fun update(transform: (Data) -> Data) {
         val next = synchronized(this) { transform(state.value).also { state.value = it } }
@@ -64,12 +66,21 @@ object Store {
         val json = d.toJson().toString()
         writer.execute {
             val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(json)
+            // On the disk before it takes the old file's place, so losing power can't leave an empty file.
+            tmp.outputStream().use {
+                it.write(json.toByteArray())
+                it.fd.sync()
+            }
             if (!tmp.renameTo(f)) {
                 f.writeText(json)
                 tmp.delete()
             }
         }
+    }
+
+    /** Waits until every change is on disk, for receivers whose process can be stopped once they return. */
+    fun flush() {
+        runCatching { writer.submit {}.get(5, TimeUnit.SECONDS) }
     }
 
     // Tasks
@@ -126,17 +137,39 @@ object Store {
                         createdAt = now,
                     )
                     result = Completion(next = next, historyId = history.id)
-                    d.copy(tasks = d.tasks.map { if (it.id == id) it.copy(due = next) else it } + history)
+                    d.copy(tasks = d.tasks.map {
+                        when {
+                            it.id == id -> it.copy(due = next)
+                            // Its sub-tasks start again too.
+                            it.parentId == id && it.done -> it.copy(done = false, doneAt = 0L)
+                            else -> it
+                        }
+                    } + history)
                 }
             } else {
                 d.copy(tasks = d.tasks.map { if (it.id == id || (it.parentId == id && !it.done)) it.copy(done = true, doneAt = now) else it })
             }
         }
+        // Its "Complete" button would otherwise complete the next occurrence.
+        NotificationManagerCompat.from(app).cancel(id.hashCode())
         return result
     }
 
+    /**
+     * Brings a task back. For the completed copy of one occurrence of a repeating task, the copy goes and
+     * the repeating task moves back to that date, so there's one task to do and not two.
+     */
     fun uncompleteTask(id: String) = update { d ->
-        d.copy(tasks = d.tasks.map { if (it.id == id) it.copy(done = false, doneAt = 0L) else it })
+        val t = d.task(id) ?: return@update d
+        val series = d.task(t.seriesId)
+        val day = t.due
+        if (series == null || day == null) {
+            d.copy(tasks = d.tasks.map { if (it.id == id) it.copy(done = false, doneAt = 0L, seriesId = null, occurrenceLabel = "") else it })
+        } else {
+            d.copy(tasks = d.tasks.filter { it.id != id }.map {
+                if (it.id == series.id) it.copy(done = false, doneAt = 0L, due = if (it.due == null || day.isBefore(it.due)) day else it.due) else it
+            })
+        }
     }
 
     /** Deletes a task with its subtasks. */
@@ -147,7 +180,11 @@ object Store {
         d.copy(tasks = d.tasks.map { if (!it.done && it.due != null && it.due.isBefore(today)) it.copy(due = today) else it })
     }
 
-    fun clearCompleted() = update { d -> d.copy(tasks = d.tasks.filter { !it.done }) }
+    fun clearCompleted() = update { d ->
+        val gone = d.tasks.filter { it.done }.map { it.id }.toSet()
+        // An open sub-task of a cleared task becomes a task of its own, or no list would show it.
+        d.copy(tasks = d.tasks.filter { !it.done }.map { if (it.parentId in gone) it.copy(parentId = null) else it })
+    }
 
     fun renameLabel(old: String, new: String) = update { d ->
         d.copy(tasks = d.tasks.map { t -> t.copy(labels = t.labels.map { if (it.equals(old, true)) new else it }.distinctBy { it.lowercase() }) })
@@ -217,10 +254,6 @@ object Store {
         Voice.deleteFiles(app, listOf(r))
         val next = n.copy(recordings = n.recordings - r, updatedAt = System.currentTimeMillis())
         d.copy(notes = if (next.isBlank) d.notes.filter { it.id != noteId } else d.notes.map { if (it.id == noteId) next else it })
-    }
-
-    fun renameTag(old: String, new: String) = update { d ->
-        d.copy(notes = d.notes.map { n -> n.copy(tags = n.tags.map { if (it.equals(old, true)) new else it }.distinctBy { it.lowercase() }) })
     }
 
     // Notebooks

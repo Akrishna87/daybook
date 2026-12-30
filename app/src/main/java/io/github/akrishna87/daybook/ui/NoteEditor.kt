@@ -15,6 +15,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.akrishna87.daybook.Voice
 import io.github.akrishna87.daybook.VoicePlayer
 import io.github.akrishna87.daybook.VoiceRecorder
@@ -114,6 +116,8 @@ fun NoteEditorPage(page: Page.NotePage, data: Data) {
     }
     var title by remember(id) { mutableStateOf(TextFieldValue(start.title)) }
     var body by remember(id) { mutableStateOf(TextFieldValue(start.body)) }
+    // The list marker most recently added on enter, in case the keyboard's next edit misses it.
+    var marker by remember(id) { mutableStateOf<Marker?>(null) }
     var notebookId by remember(id) { mutableStateOf(start.notebookId) }
     var tags by remember(id) { mutableStateOf(start.tags) }
     var pinned by remember(id) { mutableStateOf(start.pinned) }
@@ -155,7 +159,8 @@ fun NoteEditorPage(page: Page.NotePage, data: Data) {
     }
     LaunchedEffect(title.text, body.text, notebookId, tags, pinned) {
         delay(700)
-        save()
+        // Saving an emptied note deletes it, so that waits until the note is closed: more may be typed.
+        if (title.text.isNotBlank() || body.text.isNotBlank()) save()
     }
     fun stopRecording() {
         if (!recording) return
@@ -178,6 +183,8 @@ fun NoteEditorPage(page: Page.NotePage, data: Data) {
             save()
         }
     }
+    // Android mutes the microphone once the app is off screen, so save what there is.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { stopRecording() }
     LaunchedEffect(recording) {
         while (recording) {
             elapsed = recorder.elapsedMs()
@@ -275,7 +282,21 @@ fun NoteEditorPage(page: Page.NotePage, data: Data) {
                     value = body,
                     onChange = { new ->
                         val continued = if (new.selection.collapsed) Markdown.continueList(body.text, new.text, new.selection.start) else null
-                        body = if (continued != null) TextFieldValue(continued.first, TextRange(continued.second)) else new
+                        // A keyboard edit that missed the marker we just added gets it back.
+                        val missed = marker?.let { m -> Markdown.reapplyMarker(m.typed, m.at, m.marker, new.text, new.selection.start) }
+                        body = when {
+                            continued != null -> {
+                                // Remember a marker that was added (not one taken away by ending the list).
+                                val at = new.selection.start
+                                marker = if (continued.second > at) Marker(new.text, at, continued.first.substring(at, continued.second)) else null
+                                TextFieldValue(continued.first, TextRange(continued.second))
+                            }
+                            missed != null -> TextFieldValue(missed.first, TextRange(missed.second))
+                            else -> {
+                                marker = null
+                                new
+                            }
+                        }
                     },
                     placeholder = "Start writing, or use the toolbar for a checklist",
                     description = "Note text",
@@ -569,6 +590,9 @@ private fun VoiceClipRow(
         }
     }
 }
+
+/** A list marker added after [typed] at [at], so a keyboard edit that missed it can get it back. */
+private data class Marker(val typed: String, val at: Int, val marker: String)
 
 /** Notes opened with "New voice note" that have already started their recording. */
 private val AutoRecorded = mutableSetOf<String>()

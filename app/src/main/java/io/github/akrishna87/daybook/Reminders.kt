@@ -40,7 +40,9 @@ object Reminders {
             emptyMap()
         } else {
             data.tasks.mapNotNull { t ->
-                val at = Dates.reminderAt(t)?.takeIf { it.isAfter(now) && it.isBefore(now.plusDays(90)) } ?: return@mapNotNull null
+                // One that's due but hasn't gone off yet (without exact alarms they can be late) stays wanted.
+                val from = if (t.id in before) now.minusHours(1) else now
+                val at = Dates.reminderAt(t)?.takeIf { it.isAfter(from) && it.isBefore(now.plusDays(90)) } ?: return@mapNotNull null
                 t.id to at.atZone(zone).toInstant().toEpochMilli()
             }.toMap()
         }
@@ -55,6 +57,12 @@ object Reminders {
             }
         }
         prefs.edit().putStringSet(KEY_SCHEDULED, wanted.keys).apply()
+    }
+
+    /** Notes that a task's alarm has gone off, so [sync] doesn't set it again. */
+    fun fired(context: Context, id: String) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putStringSet(KEY_SCHEDULED, prefs.getStringSet(KEY_SCHEDULED, emptySet()).orEmpty() - id).apply()
     }
 
     fun canScheduleExact(context: Context): Boolean =
@@ -78,7 +86,7 @@ object Reminders {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(CHANNEL) == null) {
+        if (manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Task reminders", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "A notification when a task with a time is due"
@@ -128,6 +136,8 @@ class ReminderReceiver : BroadcastReceiver() {
         val id = intent.getStringExtra(Reminders.EXTRA_TASK)
         when (intent.action) {
             Reminders.ACTION_REMIND -> {
+                if (id == null) return
+                Reminders.fired(context, id)
                 val d = Store.data.value
                 val task = d.task(id) ?: return
                 if (!task.done && d.settings.reminders) Reminders.show(context, task, d)
@@ -135,7 +145,7 @@ class ReminderReceiver : BroadcastReceiver() {
             Reminders.ACTION_COMPLETE -> {
                 if (id == null) return
                 Store.completeTask(id)
-                NotificationManagerCompat.from(context).cancel(id.hashCode())
+                Store.flush()
             }
             else -> Reminders.sync(context, Store.data.value)
         }

@@ -74,6 +74,8 @@ data class Task(
      * from. These copies are what Completed lists for repeating tasks.
      */
     val seriesId: String? = null,
+    /** "Day 3" or "Month 2 of 6" on completed copies made by builds 14 and 15, which counted repeats this way. */
+    val occurrenceLabel: String = "",
     /** Notify at the due time (only for tasks with a time). */
     val reminder: Boolean = true,
     /** Set on subtasks: the task they belong to. */
@@ -97,6 +99,7 @@ data class Task(
         .put("repeatStart", repeatStart?.toString() ?: "")
         .put("repeatEnd", repeatEnd?.toString() ?: "")
         .put("seriesId", seriesId ?: "")
+        .put("occurrenceLabel", occurrenceLabel)
         .put("reminder", reminder)
         .put("parentId", parentId ?: "")
         .put("noteId", noteId ?: "")
@@ -118,6 +121,7 @@ data class Task(
             repeatStart = o.optString("repeatStart").takeIf { it.isNotEmpty() }?.let(LocalDate::parse),
             repeatEnd = o.optString("repeatEnd").takeIf { it.isNotEmpty() }?.let(LocalDate::parse),
             seriesId = o.optString("seriesId").ifEmpty { null },
+            occurrenceLabel = o.optString("occurrenceLabel"),
             reminder = o.optBoolean("reminder", true),
             parentId = o.optString("parentId").ifEmpty { null },
             noteId = o.optString("noteId").ifEmpty { null },
@@ -178,7 +182,8 @@ data class Recording(
     companion object {
         fun fromJson(o: JSONObject) = Recording(
             id = o.optString("id").ifEmpty { newId() },
-            file = o.optString("file"),
+            // A name inside the voice folder: a path from an imported file must not reach other files.
+            file = o.optString("file").substringAfterLast('/'),
             durationMs = o.optLong("durationMs"),
             createdAt = o.optLong("createdAt"),
         )
@@ -334,12 +339,13 @@ data class Data(
 
     companion object {
         fun fromJson(o: JSONObject): Data {
-            val notebooks = o.optJSONArray("notebooks").objects().map(Notebook::fromJson).ifEmpty { listOf(Notebook.Default) }
+            // The lists on screen need every id to be different, so a repeated one in a file is dropped.
+            val notebooks = o.optJSONArray("notebooks").objects().map(Notebook::fromJson).distinctBy { it.id }.ifEmpty { listOf(Notebook.Default) }
             val notes = o.optJSONArray("notes").objects().map(Note::fromJson).map { n ->
                 // A note whose notebook is gone goes to the first notebook.
                 if (notebooks.any { it.id == n.notebookId }) n else n.copy(notebookId = notebooks.first().id)
             }
-            val projects = o.optJSONArray("projects").objects().map(Project::fromJson)
+            val projects = o.optJSONArray("projects").objects().map(Project::fromJson).distinctBy { it.id }
             val tasks = o.optJSONArray("tasks").objects().map(Task::fromJson).map { t ->
                 if (t.projectId == INBOX_ID || projects.any { it.id == t.projectId }) t else t.copy(projectId = INBOX_ID)
             }
@@ -354,9 +360,9 @@ data class Data(
                 )
             }
             return Data(
-                tasks = tasks + events,
+                tasks = (tasks + events).distinctBy { it.id },
                 projects = projects,
-                notes = notes,
+                notes = notes.distinctBy { it.id },
                 notebooks = notebooks,
                 settings = Settings.fromJson(o.optJSONObject("settings")),
             )

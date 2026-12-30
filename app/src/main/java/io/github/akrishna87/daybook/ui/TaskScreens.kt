@@ -55,8 +55,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.akrishna87.daybook.Store
+import io.github.akrishna87.daybook.model.Agenda
 import io.github.akrishna87.daybook.model.Data
 import io.github.akrishna87.daybook.model.Dates
+import io.github.akrishna87.daybook.model.Entry
 import io.github.akrishna87.daybook.model.INBOX_ID
 import io.github.akrishna87.daybook.model.Project
 import io.github.akrishna87.daybook.model.ProjectColors
@@ -172,8 +174,8 @@ private sealed interface UpRow {
         override val key = "week-$start"
     }
 
-    data class Item(val task: Task) : UpRow {
-        override val key = "task-${task.id}"
+    data class Item(val entry: Entry) : UpRow {
+        override val key = "task-${entry.key}"
     }
 }
 
@@ -199,8 +201,10 @@ fun UpcomingList(data: Data, padding: PaddingValues, selected: LocalDate, onSele
     val rows: List<UpRow> = buildList {
         if (overdue.isNotEmpty() && weekStart == firstWeek) {
             add(UpRow.Overdue)
-            overdue.forEach { add(UpRow.Item(it)) }
+            overdue.forEach { add(UpRow.Item(Entry(it, it.due!!))) }
         }
+        // Later dates of repeating tasks are listed too, as in the other views.
+        val byDay = Agenda.range(data.tasks, maxOf(weekStart, today), weekStart.plusDays(27), includeDone = false)
         var lastWeek: LocalDate? = null
         for (k in 0 until 28) {
             val d = weekStart.plusDays(k.toLong())
@@ -211,7 +215,7 @@ fun UpcomingList(data: Data, padding: PaddingValues, selected: LocalDate, onSele
                 lastWeek = wk
             }
             add(UpRow.Day(d))
-            Dates.dueOn(data.tasks, d).forEach { add(UpRow.Item(it)) }
+            byDay[d].orEmpty().forEach { add(UpRow.Item(it)) }
         }
     }
     LaunchedEffect(scrollTo, rows.size) {
@@ -240,12 +244,7 @@ fun UpcomingList(data: Data, padding: PaddingValues, selected: LocalDate, onSele
                     UpRow.Overdue -> SectionHeader("Overdue", color = extra.overdue)
                     is UpRow.Week -> WeekHeader(Dates.weekHeading(row.start, firstWeek))
                     is UpRow.Day -> DayHeader(row.day, today) { nav.quickAdd = QuickAddDefaults(due = row.day) }
-                    is UpRow.Item -> SwipeTask(row.task, Modifier.animateItem()) {
-                        val overdueRow = row.task.due?.isBefore(today) == true
-                        TaskRow(row.task, data, showDue = row.task.time != null || overdueRow, timeOnly = !overdueRow) {
-                            nav.push(Page.TaskPage(row.task.id))
-                        }
-                    }
+                    is UpRow.Item -> AgendaRow(row.entry, data, today, Modifier.animateItem())
                 }
             }
         }
@@ -262,9 +261,7 @@ private fun WeekStrip(
     onWeek: (LocalDate) -> Unit,
     onDay: (LocalDate) -> Unit,
 ) {
-    val busy = remember(data.tasks, weekStart) {
-        (0 until 7).map { weekStart.plusDays(it.toLong()) }.filter { d -> data.tasks.any { !it.done && it.due == d } }.toSet()
-    }
+    val busy = remember(data.tasks, weekStart) { Agenda.range(data.tasks, weekStart, weekStart.plusDays(6), includeDone = false).keys }
     val firstWeek = Dates.startOfWeek(today, ws)
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(

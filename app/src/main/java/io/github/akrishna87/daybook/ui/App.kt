@@ -134,6 +134,9 @@ class TaskActions(private val scope: CoroutineScope, private val snackbar: Snack
     }
 
     fun complete(task: Task) {
+        // One swipe can arrive twice; the second would complete a repeating task's next date as well.
+        val current = Store.data.value.task(task.id) ?: return
+        if (current.done || current.due != task.due) return
         val before = Store.taskFamily(task.id)
         val done = Store.completeTask(task.id)
         val next = done.next
@@ -150,6 +153,7 @@ class TaskActions(private val scope: CoroutineScope, private val snackbar: Snack
 
     fun delete(task: Task) {
         val before = Store.taskFamily(task.id)
+        if (before.isEmpty()) return
         Store.deleteTask(task.id)
         offerUndo("Task deleted") { Store.restoreTasks(before) }
     }

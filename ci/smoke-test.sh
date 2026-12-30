@@ -269,6 +269,7 @@ try_tap repeat-cal "Go to today" && sleep 1
 dump repeat-cal-2
 tap repeat-cal-2 "List view"
 wait_for repeat-upcoming 'Week 1 · This week' 10 "Upcoming doesn't number its weeks"
+[ "$(grep -o 'text="Gym"' "$OUT/repeat-upcoming.xml" | wc -l)" -ge 2 ] || fail "the repeating task isn't listed on its later days"
 shot 17-upcoming-weeks
 tap repeat-upcoming "Week view"
 wait_for repeat-week 'text="Gym"' 10 "the repeating task isn't on the week view"

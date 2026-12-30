@@ -1,5 +1,6 @@
 package io.github.akrishna87.daybook
 
+import io.github.akrishna87.daybook.model.Agenda
 import io.github.akrishna87.daybook.model.Data
 import io.github.akrishna87.daybook.model.Dates
 import io.github.akrishna87.daybook.model.Note
@@ -91,5 +92,70 @@ class RepeatRunTest {
         assertEquals(note.recordings, back.note(note.id)!!.recordings)
         // A note with only a voice note isn't empty.
         assertTrue(!Note(recordings = note.recordings).isBlank)
+    }
+
+    @Test
+    fun monthlyTasksGoBackToTheirDayAfterAShortMonth() {
+        val rent = Task(title = "Rent", due = LocalDate.of(2027, 2, 28), repeat = Repeat.MONTHLY, repeatStart = LocalDate.of(2027, 1, 31))
+        assertEquals(LocalDate.of(2027, 3, 31), Dates.nextOccurrence(rent, LocalDate.of(2027, 2, 28)))
+        assertEquals(
+            listOf(LocalDate.of(2027, 2, 28), LocalDate.of(2027, 3, 31), LocalDate.of(2027, 4, 30), LocalDate.of(2027, 5, 31)),
+            Agenda.occurrences(rent, LocalDate.of(2027, 1, 1), LocalDate.of(2027, 5, 31)),
+        )
+        val leap = Task(title = "Birthday", due = LocalDate.of(2027, 2, 28), repeat = Repeat.YEARLY, repeatStart = LocalDate.of(2024, 2, 29))
+        assertEquals(LocalDate.of(2028, 2, 29), Dates.nextOccurrence(leap, LocalDate.of(2027, 2, 28)))
+    }
+
+    @Test
+    fun puttingOneOffKeepsTheRhythm() {
+        // Overdue since Monday and rescheduled to Wednesday: the next one is still on Monday.
+        val late = run.copy(due = today.plusDays(2))
+        assertEquals(today.plusWeeks(1), Dates.nextOccurrence(late, today.plusDays(2)))
+        assertEquals(listOf(today.plusDays(2), today.plusWeeks(1)), Agenda.occurrences(late, today, today.plusWeeks(1)))
+    }
+
+    @Test
+    fun pickingANewDateMovesTheRun() {
+        // The third Monday of the run moved to Wednesday: every Wednesday from here, and still week 3.
+        val moved = Dates.moveSeries(run.copy(due = today.plusWeeks(2)), today.plusWeeks(2).plusDays(2))
+        assertEquals(today.plusDays(2), moved.repeatStart)
+        assertEquals("Week 3 of 6", Dates.weekLabel(moved))
+        assertEquals(today.plusWeeks(3).plusDays(2), Dates.nextOccurrence(moved, today))
+        // One already put off by two days lands on the day picked, not two days after it.
+        assertEquals(today.plusDays(4), Dates.moveSeries(run.copy(due = today.plusDays(2)), today.plusDays(4)).repeatStart)
+
+        val monthly = Task(title = "Rent", due = LocalDate.of(2027, 3, 15), repeat = Repeat.MONTHLY, repeatStart = LocalDate.of(2027, 1, 15))
+        val first = Dates.moveSeries(monthly, LocalDate.of(2027, 5, 1))
+        assertEquals(LocalDate.of(2027, 6, 1), Dates.nextOccurrence(first, today))
+        val last = Dates.moveSeries(monthly, LocalDate.of(2027, 3, 31))
+        assertEquals(LocalDate.of(2027, 4, 30), Dates.nextOccurrence(last, today))
+        assertEquals(LocalDate.of(2027, 5, 31), Dates.nextOccurrence(last.copy(due = LocalDate.of(2027, 4, 30)), today))
+
+        // A daily task keeps its start and end, unless it moves before the start.
+        val daily = run.copy(repeat = Repeat.DAILY)
+        assertEquals(daily.copy(due = today.plusDays(1)), Dates.moveSeries(daily, today.plusDays(1)))
+        assertEquals(today.minusDays(1), Dates.moveSeries(daily, today.minusDays(1)).repeatStart)
+    }
+
+    @Test
+    fun tasksFromBuild15AreKept() {
+        // As written by the last build from the old repository.
+        val json = """{"version":2,"tasks":[
+            {"id":"s","title":"Bins","priority":4,"due":"2026-12-14","time":"","repeat":"WEEKLY","repeatStart":"2026-12-07","repeatEnd":"2027-01-11","occurrenceLabel":"","seriesId":"","reminder":true,"done":false,"doneAt":0,"createdAt":1},
+            {"id":"r","title":"Bins","priority":4,"due":"2026-12-07","time":"","repeat":"NONE","repeatStart":"","repeatEnd":"","occurrenceLabel":"Week 1 of 6","seriesId":"s","reminder":false,"done":true,"doneAt":5,"createdAt":5}
+            ],"projects":[],"notes":[],"notebooks":[],"settings":{"theme":"DARK"}}"""
+        val d = Data.fromJson(JSONObject(json))
+        assertEquals("Week 2 of 6", Dates.weekLabel(d.task("s")!!))
+        assertEquals("Week 1 of 6", Dates.weekLabel(d.task("r")!!))
+        assertEquals(d, Data.fromJson(JSONObject(d.toJson().toString())))
+    }
+
+    @Test
+    fun importedFilesCannotRepeatIdsOrReachOtherFiles() {
+        val t = Task(id = "same", title = "a")
+        val note = Note(title = "n", recordings = listOf(Recording(file = "../daybook.json")))
+        val back = Data.fromJson(JSONObject(Data(tasks = listOf(t, t.copy(title = "b")), notes = listOf(note, note)).toJson().toString()))
+        assertEquals(listOf("a"), back.tasks.map { it.title })
+        assertEquals(listOf("daybook.json"), back.notes.single().recordings.map { it.file })
     }
 }

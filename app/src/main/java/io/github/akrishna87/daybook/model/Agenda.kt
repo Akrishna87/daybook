@@ -23,9 +23,6 @@ enum class CalendarView(val label: String) { MONTH("Month"), WEEK("Week"), DAY("
 /** What goes on each day of the calendar. Plain Kotlin, so it is unit tested. */
 object Agenda {
 
-    /** Safety stop for very long ranges of daily tasks. */
-    private const val MAX_STEPS = 2000
-
     /**
      * The days a task is on between [from] and [to] (inclusive): its due date, and for an open
      * repeating task every later date it will come round on, up to its end date.
@@ -34,14 +31,15 @@ object Agenda {
         val due = task.due ?: return emptyList()
         if (to.isBefore(from)) return emptyList()
         if (task.done || task.repeat == Repeat.NONE) return if (due in from..to) listOf(due) else emptyList()
-        val end = task.repeatEnd?.let { if (it.isBefore(to)) it else to } ?: to
+        val end = task.repeatEnd?.let { minOf(it, to) } ?: to
         val out = ArrayList<LocalDate>()
-        var d = due
-        var steps = 0
-        while (!d.isAfter(end) && steps < MAX_STEPS) {
-            if (!d.isBefore(from)) out.add(d)
-            d = Dates.step(d, task.repeat)
-            steps++
+        // Its own date always shows, even when it was put off to a day outside its rhythm.
+        if (due in from..to) out.add(due)
+        val start = Dates.runStart(task, due)
+        var d = firstOnOrAfter(start, task.repeat, maxOf(from, due.plusDays(1)))
+        while (!d.isAfter(end)) {
+            out.add(d)
+            d = Dates.step(d, task.repeat, start)
         }
         return out
     }
@@ -96,7 +94,7 @@ object Agenda {
         if (repeat == Repeat.NONE) return if (d.isBefore(from)) from else d
         var steps = 0
         while (d.isBefore(from) && steps < 100_000) {
-            d = Dates.step(d, repeat)
+            d = Dates.step(d, repeat, start)
             steps++
         }
         return d

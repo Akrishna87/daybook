@@ -34,6 +34,7 @@ class TodayWidget : AppWidgetProvider() {
                 Store.init(context)
                 // Store.update refreshes every widget.
                 intent.getStringExtra(EXTRA_TASK)?.let { Store.completeTask(it) }
+                Store.flush()
             }
             ACTION_MIDNIGHT -> refresh(context)
             else -> super.onReceive(context, intent)
