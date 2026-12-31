@@ -3,11 +3,15 @@
 # and a project, writes a note with a checklist, searches (with the voice search button there),
 # records a voice note, completes a repeating task with an end date and checks it lands in
 # Completed with its week number, and switches to the dark theme.
-# Usage: smoke-test.sh <apk> <output dir>
+# Given the previous build too, checks that this one installs over it and keeps its tasks.
+# Given one signed with only the old public key too, checks that it can no longer replace this one.
+# Usage: smoke-test.sh <apk> <output dir> [previous apk] [old key apk]
 set -euo pipefail
 
 APK="$1"
 OUT="$2"
+PREVIOUS="${3:-}"
+OLD_KEY="${4:-}"
 PKG=io.github.akrishna87.daybook
 HERE="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$OUT"
@@ -65,14 +69,14 @@ wait_for() { # wait_for <dump name> <grep -E pattern> <seconds> <what>
 }
 hide_keyboard() { if adb shell dumpsys input_method | grep -q "mInputShown=true"; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi; }
 
+close_panel() { hide_keyboard; adb shell input keyevent KEYCODE_BACK; sleep 1; }
+
 adb wait-for-device
 adb install -r "$APK"
 adb shell settings put global hide_error_dialogs 1 || true
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
 adb shell pm grant "$PKG" android.permission.RECORD_AUDIO || true
 adb logcat -c
-
-close_panel() { hide_keyboard; adb shell input keyevent KEYCODE_BACK; sleep 1; }
 
 echo "--- Launching the app (opens on Today)"
 adb shell am start -W -n "$PKG/.MainActivity"
@@ -307,6 +311,34 @@ tap today-dark "Upcoming" last
 sleep 2
 shot 12b-calendar-dark
 echo "PASS: dark theme"
+
+# Last, because Android tells an updated app about it some seconds later, and uninstalling it before
+# then makes Android crash starting the missing copy.
+if [ -f "$PREVIOUS" ]; then
+  echo "--- Updating the published build"
+  adb uninstall "$PKG"
+  adb install -r "$PREVIOUS"
+  adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
+  adb shell am start -W -n "$PKG/.MainActivity"
+  wait_for old-today 'content-desc="Add task"' 30 "the published build didn't open"
+  tap old-today "Add task"
+  wait_for old-quick 'content-desc="Task name"' 10 "Quick Add didn't open in the published build"
+  sleep 1
+  adb shell input text "Kept%stask%stoday"
+  adb shell input keyevent KEYCODE_ENTER
+  sleep 1
+  close_panel
+  wait_for old-task 'text="Kept task"' 10 "the published build didn't add the task"
+  adb install -r "$APK"
+  adb shell am start -W -n "$PKG/.MainActivity"
+  wait_for updated 'text="Kept task"' 30 "the task was lost in the update"
+  if [ -f "$OLD_KEY" ]; then
+    said=$(adb install -r "$OLD_KEY" 2>&1) && fail "an APK signed with the old public key still installs over this one"
+    grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE <<< "$said" || fail "the old-key APK was refused for another reason: $said"
+    echo "PASS: refuses an update signed with the old public key"
+  fi
+  echo "PASS: updates the published build and keeps its tasks"
+fi
 
 if adb logcat -d | grep -q "FATAL EXCEPTION"; then
   adb logcat -d > "$OUT/logcat.txt"
